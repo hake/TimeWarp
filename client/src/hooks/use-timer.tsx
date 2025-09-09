@@ -4,9 +4,10 @@ interface UseTimerOptions {
   initialDuration: number;
   onTimeWarning?: (remaining: number) => void;
   onTimerUpdate?: (remaining: number, isRunning: boolean) => void;
+  isControlledExternally?: boolean;
 }
 
-export function useTimer({ initialDuration, onTimeWarning, onTimerUpdate }: UseTimerOptions) {
+export function useTimer({ initialDuration, onTimeWarning, onTimerUpdate, isControlledExternally = false }: UseTimerOptions) {
   const [timeRemaining, setTimeRemaining] = useState(initialDuration);
   const [isRunning, setIsRunning] = useState(false);
   const [duration, setDuration] = useState(initialDuration);
@@ -51,10 +52,18 @@ export function useTimer({ initialDuration, onTimeWarning, onTimerUpdate }: UseT
     };
   }, [isRunning, timeRemaining, onTimeWarning]);
 
-  // Notify parent component of timer updates
+  // Notify parent component of timer updates (only if not controlled externally)
   useEffect(() => {
-    onTimerUpdate?.(timeRemaining, isRunning);
-  }, [timeRemaining, isRunning, onTimerUpdate]);
+    if (!isControlledExternally) {
+      onTimerUpdate?.(timeRemaining, isRunning);
+    }
+  }, [timeRemaining, isRunning, onTimerUpdate, isControlledExternally]);
+
+  // Method to update timer state from external source (WebSocket)
+  const updateFromExternal = (remaining: number, running: boolean) => {
+    setTimeRemaining(remaining);
+    setIsRunning(running);
+  };
 
   const startTimer = () => {
     setIsRunning(true);
@@ -86,5 +95,6 @@ export function useTimer({ initialDuration, onTimeWarning, onTimerUpdate }: UseT
     pauseTimer,
     resetTimer,
     setDuration: setTimerDuration,
+    updateFromExternal,
   };
 }
