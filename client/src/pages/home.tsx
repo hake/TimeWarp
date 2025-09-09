@@ -54,7 +54,7 @@ export default function Home() {
 
   // WebSocket connection
   const { socket, sendMessage } = useWebSocket({
-    onMessage: (data) => {
+    onMessage: (data: any) => {
       switch (data.type) {
         case 'new_message':
           // Handle new message received
@@ -81,8 +81,8 @@ export default function Home() {
   useEffect(() => {
     if (session) {
       setActiveSession(session);
-    } else if (!isLoading && !session) {
-      // Create a default session
+    } else if (!isLoading && !session && !createSessionMutation.isPending && !activeSession) {
+      // Create a default session only if not already creating one
       createSessionMutation.mutate({
         title: "Presentation Session",
         presenterName: "Presenter",

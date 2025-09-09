@@ -52,7 +52,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               });
               
               // Broadcast to all clients in the session
-              for (const [id, client] of clients.entries()) {
+              for (const [id, client] of Array.from(clients.entries())) {
                 if (client.sessionId === message.sessionId && client.ws.readyState === WebSocket.OPEN) {
                   client.ws.send(JSON.stringify({
                     type: 'new_message',
@@ -65,7 +65,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             
           case 'timer_update':
             // Broadcast timer updates to all clients in the session
-            for (const [id, client] of clients.entries()) {
+            for (const [id, client] of Array.from(clients.entries())) {
               if (client.sessionId === message.sessionId && client.ws.readyState === WebSocket.OPEN) {
                 client.ws.send(JSON.stringify({
                   type: 'timer_update',

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import TimerDisplay from "./timer-display";
-import NotificationPanel from "./notification-panel";
+import TimerDisplay from "@/components/timer-display";
+import NotificationPanel from "@/components/notification-panel";
 import { useTimer } from "@/hooks/use-timer";
 import type { Session } from "@shared/schema";
 
@@ -20,7 +20,7 @@ export default function PresenterView({ session, onSendMessage, onNotification }
     setDuration
   } = useTimer({
     initialDuration: session.duration,
-    onTimeWarning: (remaining) => {
+    onTimeWarning: (remaining: number) => {
       if (remaining === 5 * 60) {
         onNotification('Time Warning', '5 minutes remaining', 'warning');
       } else if (remaining === 2 * 60) {
@@ -31,7 +31,7 @@ export default function PresenterView({ session, onSendMessage, onNotification }
         onNotification('Time Up', 'Your presentation time has ended', 'error');
       }
     },
-    onTimerUpdate: (remaining, running) => {
+    onTimerUpdate: (remaining: number, running: boolean) => {
       // Send timer updates to host via WebSocket
       onSendMessage({
         type: 'timer_update',

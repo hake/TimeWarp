@@ -46,10 +46,18 @@ export class MemStorage implements IStorage {
 
   async createSession(insertSession: InsertSession): Promise<Session> {
     const id = randomUUID();
+    
+    // Mark any existing session as inactive
+    for (const [sessionId, existingSession] of Array.from(this.sessions.entries())) {
+      if (existingSession.isActive) {
+        this.sessions.set(sessionId, { ...existingSession, isActive: false });
+      }
+    }
+    
     const session: Session = {
       ...insertSession,
       id,
-      isActive: false,
+      isActive: true, // New session should be active by default
       startTime: null,
       createdAt: new Date(),
     };
@@ -79,6 +87,7 @@ export class MemStorage implements IStorage {
     const message: Message = {
       ...insertMessage,
       id,
+      priority: insertMessage.priority || null,
       isActive: true,
       createdAt: new Date(),
     };
