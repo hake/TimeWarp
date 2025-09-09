@@ -1,25 +1,26 @@
-import { useState } from "react";
-import TimerDisplay from "@/components/timer-display";
-import NotificationPanel from "@/components/notification-panel";
+import { useState, useEffect } from "react";
 import { useTimer } from "@/hooks/use-timer";
+import { X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { Session } from "@shared/schema";
 
 interface PresenterViewProps {
   session: Session;
   onSendMessage: (message: any) => void;
   onNotification: (title: string, message: string, type: 'info' | 'warning' | 'error' | 'success') => void;
+  onTimerUpdate?: (remaining: number, isRunning: boolean) => void;
 }
 
-export default function PresenterView({ session, onSendMessage, onNotification }: PresenterViewProps) {
+export default function PresenterView({ session, onSendMessage, onNotification, onTimerUpdate }: PresenterViewProps) {
+  const [fullScreenMessage, setFullScreenMessage] = useState<{ content: string; priority: string } | null>(null);
+  
   const {
     timeRemaining,
     isRunning,
-    startTimer,
-    pauseTimer,
-    resetTimer,
-    setDuration
+    updateFromExternal
   } = useTimer({
     initialDuration: session.duration,
+    isControlledExternally: true,
     onTimeWarning: (remaining: number) => {
       if (remaining === 5 * 60) {
         onNotification('Time Warning', '5 minutes remaining', 'warning');
@@ -30,37 +31,74 @@ export default function PresenterView({ session, onSendMessage, onNotification }
       } else if (remaining === 0) {
         onNotification('Time Up', 'Your presentation time has ended', 'error');
       }
-    },
-    onTimerUpdate: (remaining: number, running: boolean) => {
-      // Send timer updates to host via WebSocket
-      onSendMessage({
-        type: 'timer_update',
-        sessionId: session.id,
-        remaining,
-        isRunning: running
-      });
     }
   });
 
+  // Listen for timer updates from host
+  useEffect(() => {
+    onTimerUpdate?.(timeRemaining, isRunning);
+  }, [timeRemaining, isRunning, onTimerUpdate]);
+
+  const formatTime = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  const dismissFullScreenMessage = () => {
+    setFullScreenMessage(null);
+  };
+
   return (
-    <div className="flex flex-col lg:flex-row min-h-[calc(100vh-80px)]">
-      {/* Main Timer Area */}
-      <div className="flex-1 flex flex-col items-center justify-center p-8 lg:p-16">
-        <TimerDisplay
-          timeRemaining={timeRemaining}
-          sessionTitle={session.title}
-          isRunning={isRunning}
-          onStart={startTimer}
-          onPause={pauseTimer}
-          onReset={resetTimer}
-          onSetDuration={setDuration}
-        />
+    <div className="min-h-[calc(100vh-80px)] bg-background relative">
+      {/* Main Timer Display - Full Screen */}
+      <div className="flex flex-col items-center justify-center min-h-[calc(100vh-80px)] p-8">
+        <div className="text-center space-y-8">
+          {/* Timer Display */}
+          <div className="space-y-4">
+            <div className="text-8xl lg:text-9xl xl:text-[12rem] font-bold timer-display text-foreground tracking-tight" data-testid="text-timer-display">
+              {formatTime(timeRemaining)}
+            </div>
+            <div className="text-2xl lg:text-3xl text-muted-foreground font-medium" data-testid="text-session-title">
+              {session.title}
+            </div>
+            <div className="text-lg text-muted-foreground">
+              Presenter: {session.presenterName}
+            </div>
+          </div>
+
+          {/* Timer Status Indicator */}
+          <div className="flex items-center justify-center space-x-3">
+            <div className={`w-4 h-4 rounded-full ${isRunning ? 'bg-success' : 'bg-muted-foreground'}`}></div>
+            <span className="text-lg text-muted-foreground">
+              {isRunning ? 'Presentation Running' : 'Timer Paused'}
+            </span>
+          </div>
+        </div>
       </div>
 
-      {/* Notifications Panel */}
-      <div className="lg:w-80 xl:w-96 bg-card border-l border-border">
-        <NotificationPanel sessionId={session.id} />
-      </div>
+      {/* Full Screen Message Overlay */}
+      {fullScreenMessage && (
+        <div className="fixed inset-0 bg-background/95 backdrop-blur-sm z-50 flex items-center justify-center p-8">
+          <div className="text-center space-y-8 max-w-4xl">
+            <div className={`text-4xl lg:text-6xl xl:text-7xl font-bold leading-tight ${
+              fullScreenMessage.priority === 'urgent' ? 'text-destructive' :
+              fullScreenMessage.priority === 'important' ? 'text-warning' : 'text-primary'
+            }`}>
+              {fullScreenMessage.content}
+            </div>
+            <Button
+              onClick={dismissFullScreenMessage}
+              size="lg"
+              className="text-lg px-8 py-4"
+              data-testid="button-dismiss-fullscreen-message"
+            >
+              <X className="h-5 w-5 mr-2" />
+              Dismiss
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
