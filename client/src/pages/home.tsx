@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import { apiRequest } from "@/lib/queryClient";
@@ -21,6 +21,8 @@ export default function Home() {
     type: 'info' | 'warning' | 'error' | 'success';
     timestamp: Date;
   }>>([]);
+  const [presenterMessage, setPresenterMessage] = useState<{ content: string; priority: string } | null>(null);
+  const presenterTimerRef = useRef<{ updateFromExternal: (remaining: number, isRunning: boolean) => void } | null>(null);
   const { toast } = useToast();
 
   // Fetch active session
@@ -59,14 +61,19 @@ export default function Home() {
         case 'new_message':
           // Handle new message received
           if (currentView === 'presenter') {
-            addNotification(
-              'New Message',
-              data.message.content,
-              data.message.priority === 'urgent' ? 'error' : 
-              data.message.priority === 'important' ? 'warning' : 'info'
-            );
+            // Show full-screen message for presenter
+            setPresenterMessage({
+              content: data.message.content,
+              priority: data.message.priority
+            });
           }
           queryClient.invalidateQueries({ queryKey: ['/api/sessions', activeSession?.id, 'messages'] });
+          break;
+        case 'timer_update':
+          // Update timer state for presenter
+          if (currentView === 'presenter' && presenterTimerRef.current) {
+            presenterTimerRef.current.updateFromExternal(data.remaining, data.isRunning);
+          }
           break;
         case 'session_state':
           if (data.session) {
@@ -190,6 +197,9 @@ export default function Home() {
             session={activeSession}
             onSendMessage={sendMessage}
             onNotification={addNotification}
+            presenterMessage={presenterMessage}
+            onDismissMessage={() => setPresenterMessage(null)}
+            timerRef={presenterTimerRef}
           />
         ) : (
           <HostDashboard 

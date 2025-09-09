@@ -8,17 +8,21 @@ interface PresenterViewProps {
   session: Session;
   onSendMessage: (message: any) => void;
   onNotification: (title: string, message: string, type: 'info' | 'warning' | 'error' | 'success') => void;
-  onTimerUpdate?: (remaining: number, isRunning: boolean) => void;
+  presenterMessage?: { content: string; priority: string } | null;
+  onDismissMessage?: () => void;
+  timerRef?: React.MutableRefObject<{ updateFromExternal: (remaining: number, isRunning: boolean) => void } | null>;
 }
 
-export default function PresenterView({ session, onSendMessage, onNotification, onTimerUpdate }: PresenterViewProps) {
-  const [fullScreenMessage, setFullScreenMessage] = useState<{ content: string; priority: string } | null>(null);
+export default function PresenterView({ 
+  session, 
+  onSendMessage, 
+  onNotification, 
+  presenterMessage,
+  onDismissMessage,
+  timerRef 
+}: PresenterViewProps) {
   
-  const {
-    timeRemaining,
-    isRunning,
-    updateFromExternal
-  } = useTimer({
+  const timer = useTimer({
     initialDuration: session.duration,
     isControlledExternally: true,
     onTimeWarning: (remaining: number) => {
@@ -34,10 +38,16 @@ export default function PresenterView({ session, onSendMessage, onNotification, 
     }
   });
 
-  // Listen for timer updates from host
+  const { timeRemaining, isRunning } = timer;
+
+  // Expose timer methods to parent via ref
   useEffect(() => {
-    onTimerUpdate?.(timeRemaining, isRunning);
-  }, [timeRemaining, isRunning, onTimerUpdate]);
+    if (timerRef) {
+      timerRef.current = {
+        updateFromExternal: timer.updateFromExternal
+      };
+    }
+  }, [timerRef, timer.updateFromExternal]);
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -46,7 +56,7 @@ export default function PresenterView({ session, onSendMessage, onNotification, 
   };
 
   const dismissFullScreenMessage = () => {
-    setFullScreenMessage(null);
+    onDismissMessage?.();
   };
 
   return (
@@ -78,14 +88,14 @@ export default function PresenterView({ session, onSendMessage, onNotification, 
       </div>
 
       {/* Full Screen Message Overlay */}
-      {fullScreenMessage && (
+      {presenterMessage && (
         <div className="fixed inset-0 bg-background/95 backdrop-blur-sm z-50 flex items-center justify-center p-8">
           <div className="text-center space-y-8 max-w-4xl">
             <div className={`text-4xl lg:text-6xl xl:text-7xl font-bold leading-tight ${
-              fullScreenMessage.priority === 'urgent' ? 'text-destructive' :
-              fullScreenMessage.priority === 'important' ? 'text-warning' : 'text-primary'
+              presenterMessage.priority === 'urgent' ? 'text-destructive' :
+              presenterMessage.priority === 'important' ? 'text-warning' : 'text-primary'
             }`}>
-              {fullScreenMessage.content}
+              {presenterMessage.content}
             </div>
             <Button
               onClick={dismissFullScreenMessage}

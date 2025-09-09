@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import { apiRequest } from "@/lib/queryClient";
+import { useTimer } from "@/hooks/use-timer";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -9,7 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
-import { Clock, Mic, MicOff, Volume2, ThumbsUp } from "lucide-react";
+import { Clock, Mic, MicOff, Volume2, ThumbsUp, Play, Pause, RotateCcw } from "lucide-react";
 import type { Session, Message } from "@shared/schema";
 
 interface HostDashboardProps {
@@ -20,8 +21,28 @@ interface HostDashboardProps {
 export default function HostDashboard({ session, onSendMessage }: HostDashboardProps) {
   const [customMessage, setCustomMessage] = useState("");
   const [messagePriority, setMessagePriority] = useState<'normal' | 'important' | 'urgent'>('normal');
-  const [timerState, setTimerState] = useState({ remaining: session.duration, elapsed: 0, isRunning: false });
   const { toast } = useToast();
+
+  // Timer management for host (controls presenter timer)
+  const {
+    timeRemaining,
+    isRunning,
+    startTimer,
+    pauseTimer,
+    resetTimer,
+    setDuration
+  } = useTimer({
+    initialDuration: session.duration,
+    onTimerUpdate: (remaining: number, running: boolean) => {
+      // Send timer updates to presenter via WebSocket
+      onSendMessage({
+        type: 'timer_update',
+        sessionId: session.id,
+        remaining,
+        isRunning: running
+      });
+    }
+  });
 
   // Fetch session messages
   const { data: messages = [] } = useQuery<Message[]>({
@@ -111,7 +132,8 @@ export default function HostDashboard({ session, onSendMessage }: HostDashboardP
     }
   };
 
-  const progressPercentage = session.duration > 0 ? Math.round((timerState.elapsed / session.duration) * 100) : 0;
+  const elapsed = session.duration - timeRemaining;
+  const progressPercentage = session.duration > 0 ? Math.round((elapsed / session.duration) * 100) : 0;
 
   return (
     <div className="max-w-7xl mx-auto p-6 lg:p-8">
@@ -131,13 +153,13 @@ export default function HostDashboard({ session, onSendMessage }: HostDashboardP
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
                 <div className="text-center p-4 bg-muted/50 rounded-lg">
                   <div className="text-2xl font-bold text-foreground timer-display" data-testid="text-remaining-time">
-                    {formatTime(timerState.remaining)}
+                    {formatTime(timeRemaining)}
                   </div>
                   <div className="text-sm text-muted-foreground">Remaining</div>
                 </div>
                 <div className="text-center p-4 bg-muted/50 rounded-lg">
                   <div className="text-2xl font-bold text-foreground timer-display" data-testid="text-elapsed-time">
-                    {formatTime(timerState.elapsed)}
+                    {formatTime(elapsed)}
                   </div>
                   <div className="text-sm text-muted-foreground">Elapsed</div>
                 </div>
@@ -147,6 +169,53 @@ export default function HostDashboard({ session, onSendMessage }: HostDashboardP
                   </div>
                   <div className="text-sm text-muted-foreground">Total</div>
                 </div>
+              </div>
+
+              {/* Timer Controls */}
+              <div className="flex items-center justify-center space-x-4 mb-4">
+                <Button
+                  className="bg-primary hover:bg-primary/90 text-primary-foreground px-4 py-2"
+                  onClick={isRunning ? pauseTimer : startTimer}
+                  data-testid={isRunning ? "button-pause-timer" : "button-start-timer"}
+                >
+                  {isRunning ? (
+                    <>
+                      <Pause className="h-4 w-4 mr-2" />
+                      Pause Timer
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-4 w-4 mr-2" />
+                      Start Timer
+                    </>
+                  )}
+                </Button>
+                <Button
+                  variant="outline"
+                  className="px-4 py-2"
+                  onClick={resetTimer}
+                  data-testid="button-reset-timer"
+                >
+                  <RotateCcw className="h-4 w-4 mr-2" />
+                  Reset
+                </Button>
+              </div>
+
+              {/* Quick Duration Settings */}
+              <div className="flex items-center justify-center space-x-2 mb-4">
+                <span className="text-sm text-muted-foreground">Quick Set:</span>
+                {[5, 10, 15, 20, 30].map((duration) => (
+                  <Button
+                    key={duration}
+                    variant={timeRemaining === duration * 60 ? "default" : "outline"}
+                    size="sm"
+                    className="px-3 py-1 text-sm"
+                    onClick={() => setDuration(duration)}
+                    data-testid={`button-set-duration-${duration}`}
+                  >
+                    {duration}m
+                  </Button>
+                ))}
               </div>
 
               {/* Progress Bar */}
@@ -185,7 +254,7 @@ export default function HostDashboard({ session, onSendMessage }: HostDashboardP
                   <label className="text-sm font-medium text-muted-foreground">Status</label>
                   <Badge variant="secondary" className="bg-success/10 text-success">
                     <div className="w-1.5 h-1.5 bg-success rounded-full mr-1"></div>
-                    {timerState.isRunning ? 'Presenting' : 'Ready'}
+                    {isRunning ? 'Presenting' : 'Ready'}
                   </Badge>
                 </div>
               </div>
