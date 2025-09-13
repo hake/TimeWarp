@@ -4,15 +4,18 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { insertSessionSchema } from "@shared/schema";
+import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { Clock, Copy, Trash2, Plus, Users, Timer } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Clock, Copy, Trash2, Plus, Users, Timer, LogOut, Settings, User } from "lucide-react";
 import { z } from "zod";
 import type { Session } from "@shared/schema";
+import { Link } from "wouter";
 
 const sessionSchema = insertSessionSchema.extend({
   duration: z.number().min(60).max(7200), // 1 minute to 2 hours in seconds
@@ -26,6 +29,7 @@ type SessionWithUrls = Session & {
 export default function SessionsPage() {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const { toast } = useToast();
+  const { user, logoutMutation } = useAuth();
 
   // Fetch all sessions
   const { data: sessions = [], isLoading, refetch } = useQuery<Session[]>({
@@ -38,6 +42,7 @@ export default function SessionsPage() {
       const response = await fetch('/api/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           title: data.title,
           presenterName: data.presenterName,
@@ -70,6 +75,7 @@ export default function SessionsPage() {
     mutationFn: async ({ sessionId, hostKey }: { sessionId: string; hostKey: string }) => {
       const response = await fetch(`/api/sessions/${sessionId}?hostKey=${hostKey}`, {
         method: 'DELETE',
+        credentials: 'include',
       });
       if (!response.ok) throw new Error('Failed to delete session');
       return response.json();
@@ -149,17 +155,41 @@ export default function SessionsPage() {
               </div>
               <div>
                 <h1 className="text-2xl font-bold text-foreground">Presentation Sessions</h1>
-                <p className="text-sm text-muted-foreground">Manage your presentation timer sessions</p>
+                <p className="text-sm text-muted-foreground">Welcome back, {user?.username}</p>
               </div>
             </div>
-            <Button 
-              onClick={() => setShowCreateForm(true)}
-              className="bg-primary hover:bg-primary/90"
-              data-testid="button-create-session"
-            >
-              <Plus className="h-4 w-4 mr-2" />
-              New Session
-            </Button>
+            <div className="flex items-center space-x-3">
+              <Button 
+                onClick={() => setShowCreateForm(true)}
+                className="bg-primary hover:bg-primary/90"
+                data-testid="button-create-session"
+              >
+                <Plus className="h-4 w-4 mr-2" />
+                New Session
+              </Button>
+              
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="icon" data-testid="button-user-menu">
+                    <User className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem disabled>
+                    <User className="h-4 w-4 mr-2" />
+                    {user?.username}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => logoutMutation.mutate()}
+                    data-testid="button-logout"
+                  >
+                    <LogOut className="h-4 w-4 mr-2" />
+                    Logout
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
         </div>
       </header>
@@ -275,7 +305,7 @@ export default function SessionsPage() {
             {sessions.map((session) => {
               const urls = generateUrls(session);
               return (
-                <Card key={session.id} className="relative">
+                <Card key={session.id} className="relative hover:shadow-lg transition-shadow">
                   <CardHeader className="pb-3">
                     <div className="flex items-start justify-between">
                       <div className="flex-1">
@@ -298,36 +328,57 @@ export default function SessionsPage() {
                     </div>
                     
                     <div className="space-y-2">
-                      <div className="flex items-center space-x-2">
+                      <Button
+                        size="sm"
+                        className="w-full"
+                        asChild
+                        data-testid={`button-open-host-${session.id}`}
+                      >
+                        <Link href={`/host/${session.id}?hostKey=${session.hostKey}`}>
+                          <Settings className="h-3 w-3 mr-1" />
+                          Open Host Dashboard
+                        </Link>
+                      </Button>
+                      
+                      <div className="grid grid-cols-2 gap-2">
                         <Button
                           size="sm"
                           variant="outline"
-                          className="flex-1 text-xs"
+                          className="text-xs"
                           onClick={() => copyToClipboard(urls.presenterUrl, "Presenter")}
                           data-testid={`button-copy-presenter-${session.id}`}
                         >
                           <Copy className="h-3 w-3 mr-1" />
-                          Copy Presenter URL
+                          Copy Presenter
                         </Button>
-                      </div>
-                      <div className="flex items-center space-x-2">
                         <Button
                           size="sm"
                           variant="outline"
-                          className="flex-1 text-xs"
+                          className="text-xs"
                           onClick={() => copyToClipboard(urls.hostUrl, "Host")}
                           data-testid={`button-copy-host-${session.id}`}
                         >
                           <Copy className="h-3 w-3 mr-1" />
-                          Copy Host URL
+                          Copy Host
                         </Button>
                       </div>
                     </div>
                     
                     <div className="pt-2 border-t">
-                      <p className="text-xs text-muted-foreground mb-2">
-                        Use the host URL to delete sessions
-                      </p>
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        className="w-full text-xs"
+                        onClick={() => deleteSessionMutation.mutate({ 
+                          sessionId: session.id, 
+                          hostKey: session.hostKey || '' 
+                        })}
+                        disabled={deleteSessionMutation.isPending}
+                        data-testid={`button-delete-${session.id}`}
+                      >
+                        <Trash2 className="h-3 w-3 mr-1" />
+                        {deleteSessionMutation.isPending ? "Deleting..." : "Delete Session"}
+                      </Button>
                     </div>
                   </CardContent>
                 </Card>

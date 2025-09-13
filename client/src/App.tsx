@@ -3,18 +3,22 @@ import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { AuthProvider } from "@/hooks/use-auth";
+import { ProtectedRoute } from "@/lib/protected-route";
 import SessionsPage from "@/pages/sessions.tsx";
 import HostPage from "@/pages/host.tsx";
 import PresenterPage from "@/pages/presenter.tsx";
+import AuthPage from "@/pages/auth-page.tsx";
 import NotFound from "@/pages/not-found.tsx";
 
 function Router() {
   return (
     <Switch>
-      <Route path="/" component={() => <Redirect to="/sessions" />} />
-      <Route path="/sessions" component={SessionsPage} />
-      <Route path="/host/:sessionId" component={HostPage} />
+      <ProtectedRoute path="/" component={() => <Redirect to="/sessions" />} />
+      <ProtectedRoute path="/sessions" component={SessionsPage} />
+      <ProtectedRoute path="/host/:sessionId" component={HostPage} />
       <Route path="/presenter/:sessionId" component={PresenterPage} />
+      <Route path="/auth" component={AuthPage} />
       <Route component={NotFound} />
     </Switch>
   );
@@ -23,10 +27,12 @@ function Router() {
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <Toaster />
-        <Router />
-      </TooltipProvider>
+      <AuthProvider>
+        <TooltipProvider>
+          <Toaster />
+          <Router />
+        </TooltipProvider>
+      </AuthProvider>
     </QueryClientProvider>
   );
 }
