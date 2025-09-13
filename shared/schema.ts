@@ -17,6 +17,9 @@ export const sessions = pgTable("sessions", {
   hostKey: varchar("host_key").notNull(), // secure key for host-only actions
   isActive: boolean("is_active").default(false),
   startTime: timestamp("start_time"),
+  remainingTime: integer("remaining_time"), // current timer state in seconds
+  timerRunning: boolean("timer_running").default(false),
+  userId: varchar("user_id").references(() => users.id).notNull(),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
