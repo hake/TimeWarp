@@ -3,10 +3,10 @@ import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import SessionsPage from "@/pages/sessions";
-import HostPage from "@/pages/host";
-import PresenterPage from "@/pages/presenter";
-import NotFound from "@/pages/not-found";
+import SessionsPage from "@/pages/sessions.tsx";
+import HostPage from "@/pages/host.tsx";
+import PresenterPage from "@/pages/presenter.tsx";
+import NotFound from "@/pages/not-found.tsx";
 
 function Router() {
   return (
