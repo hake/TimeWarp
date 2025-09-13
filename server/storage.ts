@@ -1,5 +1,7 @@
-import { type User, type InsertUser, type Session, type InsertSession, type Message, type InsertMessage } from "@shared/schema";
+import { type User, type InsertUser, type Session, type InsertSession, type Message, type InsertMessage, users, sessions, messages } from "@shared/schema";
 import { randomUUID } from "crypto";
+import { db } from "./db";
+import { eq, desc } from "drizzle-orm";
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
@@ -8,7 +10,9 @@ export interface IStorage {
   
   createSession(session: InsertSession): Promise<Session>;
   getSession(id: string): Promise<Session | undefined>;
-  getActiveSession(): Promise<Session | undefined>;
+  getActiveSession(): Promise<Session | undefined>; // kept for backward compatibility
+  listSessions(): Promise<Session[]>;
+  deleteSession(id: string): Promise<boolean>;
   updateSession(id: string, updates: Partial<Session>): Promise<Session | undefined>;
   
   createMessage(message: InsertMessage): Promise<Message>;
@@ -46,18 +50,13 @@ export class MemStorage implements IStorage {
 
   async createSession(insertSession: InsertSession): Promise<Session> {
     const id = randomUUID();
-    
-    // Mark any existing session as inactive
-    for (const [sessionId, existingSession] of Array.from(this.sessions.entries())) {
-      if (existingSession.isActive) {
-        this.sessions.set(sessionId, { ...existingSession, isActive: false });
-      }
-    }
+    const hostKey = randomUUID(); // Generate secure host key
     
     const session: Session = {
       ...insertSession,
       id,
-      isActive: true, // New session should be active by default
+      hostKey,
+      isActive: true,
       startTime: null,
       createdAt: new Date(),
     };
@@ -109,6 +108,117 @@ export class MemStorage implements IStorage {
     this.messages.set(id, updatedMessage);
     return updatedMessage;
   }
+
+  async listSessions(): Promise<Session[]> {
+    return Array.from(this.sessions.values())
+      .sort((a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0));
+  }
+
+  async deleteSession(id: string): Promise<boolean> {
+    const deleted = this.sessions.delete(id);
+    // Also delete associated messages
+    const messagesToDelete = Array.from(this.messages.entries())
+      .filter(([_, message]) => message.sessionId === id)
+      .map(([messageId]) => messageId);
+    
+    messagesToDelete.forEach(messageId => this.messages.delete(messageId));
+    return deleted;
+  }
 }
 
-export const storage = new MemStorage();
+// Database Storage Implementation
+export class DatabaseStorage implements IStorage {
+  async getUser(id: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.id, id));
+    return user || undefined;
+  }
+
+  async getUserByUsername(username: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.username, username));
+    return user || undefined;
+  }
+
+  async createUser(insertUser: InsertUser): Promise<User> {
+    const [user] = await db
+      .insert(users)
+      .values(insertUser)
+      .returning();
+    return user;
+  }
+
+  async createSession(insertSession: InsertSession): Promise<Session> {
+    const hostKey = randomUUID(); // Generate secure host key
+    
+    const [session] = await db
+      .insert(sessions)
+      .values({
+        ...insertSession,
+        hostKey,
+        isActive: true,
+      })
+      .returning();
+    return session;
+  }
+
+  async getSession(id: string): Promise<Session | undefined> {
+    const [session] = await db.select().from(sessions).where(eq(sessions.id, id));
+    return session || undefined;
+  }
+
+  async getActiveSession(): Promise<Session | undefined> {
+    const [session] = await db.select().from(sessions).where(eq(sessions.isActive, true)).limit(1);
+    return session || undefined;
+  }
+
+  async listSessions(): Promise<Session[]> {
+    return await db.select().from(sessions).orderBy(desc(sessions.createdAt));
+  }
+
+  async deleteSession(id: string): Promise<boolean> {
+    // Delete associated messages first
+    await db.delete(messages).where(eq(messages.sessionId, id));
+    
+    // Delete the session
+    const result = await db.delete(sessions).where(eq(sessions.id, id));
+    return (result.rowCount || 0) > 0;
+  }
+
+  async updateSession(id: string, updates: Partial<Session>): Promise<Session | undefined> {
+    const [session] = await db
+      .update(sessions)
+      .set(updates)
+      .where(eq(sessions.id, id))
+      .returning();
+    return session || undefined;
+  }
+
+  async createMessage(insertMessage: InsertMessage): Promise<Message> {
+    const [message] = await db
+      .insert(messages)
+      .values({
+        ...insertMessage,
+        isActive: true,
+      })
+      .returning();
+    return message;
+  }
+
+  async getSessionMessages(sessionId: string): Promise<Message[]> {
+    return await db
+      .select()
+      .from(messages)
+      .where(eq(messages.sessionId, sessionId))
+      .orderBy(desc(messages.createdAt));
+  }
+
+  async updateMessage(id: string, updates: Partial<Message>): Promise<Message | undefined> {
+    const [message] = await db
+      .update(messages)
+      .set(updates)
+      .where(eq(messages.id, id))
+      .returning();
+    return message || undefined;
+  }
+}
+
+export const storage = new DatabaseStorage();

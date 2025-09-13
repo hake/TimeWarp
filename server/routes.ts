@@ -64,14 +64,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
             break;
             
           case 'timer_update':
-            // Broadcast timer updates to all clients in the session
-            for (const [id, client] of Array.from(clients.entries())) {
-              if (client.sessionId === message.sessionId && client.ws.readyState === WebSocket.OPEN) {
-                client.ws.send(JSON.stringify({
-                  type: 'timer_update',
-                  remaining: message.remaining,
-                  isRunning: message.isRunning
-                }));
+            // Verify host key for timer updates
+            if (message.sessionId && message.hostKey) {
+              const session = await storage.getSession(message.sessionId);
+              if (session && session.hostKey === message.hostKey) {
+                // Broadcast timer updates to all clients in the session
+                for (const [id, client] of Array.from(clients.entries())) {
+                  if (client.sessionId === message.sessionId && client.ws.readyState === WebSocket.OPEN) {
+                    client.ws.send(JSON.stringify({
+                      type: 'timer_update',
+                      sessionId: message.sessionId,
+                      remaining: message.remaining,
+                      isRunning: message.isRunning
+                    }));
+                  }
+                }
               }
             }
             break;
@@ -87,16 +94,117 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // REST API routes
+  
+  // Get all sessions (without hostKey for security)
+  app.get("/api/sessions", async (req, res) => {
+    try {
+      const sessions = await storage.listSessions();
+      // Remove hostKey from public responses
+      const publicSessions = sessions.map(({ hostKey, ...session }) => session);
+      res.json(publicSessions);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get sessions" });
+    }
+  });
+
+  // Create new session with URLs
   app.post("/api/sessions", async (req, res) => {
     try {
       const sessionData = insertSessionSchema.parse(req.body);
       const session = await storage.createSession(sessionData);
-      res.json(session);
+      
+      // Generate URLs for the session
+      const baseUrl = `${req.protocol}://${req.get('host')}`;
+      const presenterUrl = `${baseUrl}/presenter/${session.id}`;
+      const hostUrl = `${baseUrl}/host/${session.id}?hostKey=${session.hostKey}`;
+      
+      res.json({
+        ...session,
+        presenterUrl,
+        hostUrl
+      });
     } catch (error) {
       if (error instanceof z.ZodError) {
         return res.status(400).json({ message: "Invalid session data", errors: error.errors });
       }
       res.status(500).json({ message: "Failed to create session" });
+    }
+  });
+
+  // Get specific session (without hostKey for security)
+  app.get("/api/sessions/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const session = await storage.getSession(id);
+      if (!session) {
+        return res.status(404).json({ message: "Session not found" });
+      }
+      // Remove hostKey from public response
+      const { hostKey, ...publicSession } = session;
+      res.json(publicSession);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get session" });
+    }
+  });
+
+  // Delete session
+  app.delete("/api/sessions/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { hostKey } = req.query;
+      
+      // Verify host key
+      const session = await storage.getSession(id);
+      if (!session) {
+        return res.status(404).json({ message: "Session not found" });
+      }
+      
+      if (session.hostKey !== hostKey) {
+        return res.status(403).json({ message: "Invalid host key" });
+      }
+      
+      const deleted = await storage.deleteSession(id);
+      if (!deleted) {
+        return res.status(404).json({ message: "Session not found" });
+      }
+      
+      res.json({ message: "Session deleted successfully" });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to delete session" });
+    }
+  });
+
+  // Timer control endpoint (host only)
+  app.post("/api/sessions/:id/timer", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { hostKey, action, remaining, isRunning } = req.body;
+      
+      // Verify host key
+      const session = await storage.getSession(id);
+      if (!session) {
+        return res.status(404).json({ message: "Session not found" });
+      }
+      
+      if (session.hostKey !== hostKey) {
+        return res.status(403).json({ message: "Invalid host key" });
+      }
+      
+      // Broadcast timer update to all clients in the session
+      for (const [clientId, client] of Array.from(clients.entries())) {
+        if (client.sessionId === id && client.ws.readyState === WebSocket.OPEN) {
+          client.ws.send(JSON.stringify({
+            type: 'timer_update',
+            sessionId: id,
+            remaining: remaining,
+            isRunning: isRunning
+          }));
+        }
+      }
+      
+      res.json({ message: "Timer update sent", action, remaining, isRunning });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update timer" });
     }
   });
 

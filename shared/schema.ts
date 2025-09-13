@@ -14,6 +14,7 @@ export const sessions = pgTable("sessions", {
   title: text("title").notNull(),
   presenterName: text("presenter_name").notNull(),
   duration: integer("duration").notNull(), // duration in seconds
+  hostKey: varchar("host_key").notNull(), // secure key for host-only actions
   isActive: boolean("is_active").default(false),
   startTime: timestamp("start_time"),
   createdAt: timestamp("created_at").defaultNow(),
