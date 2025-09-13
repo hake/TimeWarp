@@ -28,19 +28,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     data: user,
     error,
     isLoading,
-  } = useQuery<SelectUser | undefined, Error>({
+  } = useQuery<SelectUser | null, Error>({
     queryKey: ["/api/user"],
     queryFn: async () => {
-      const response = await fetch('/api/user', {
-        credentials: 'include',
-      });
-      if (response.status === 401) {
-        return undefined;
+      try {
+        const response = await fetch('/api/user', {
+          credentials: 'include',
+        });
+        if (response.status === 401) {
+          return null;
+        }
+        if (!response.ok) {
+          throw new Error('Failed to fetch user');
+        }
+        return response.json();
+      } catch (error) {
+        console.error('Auth fetch error:', error);
+        return null;
       }
-      if (!response.ok) {
-        throw new Error('Failed to fetch user');
-      }
-      return response.json();
     },
   });
 

@@ -34,14 +34,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
             
             // Send current session state to new client
             if (message.sessionId) {
-              const session = await storage.getSession(message.sessionId);
+              const session = await storage.getSessionWithComputedTime(message.sessionId);
               const messages = await storage.getSessionMessages(message.sessionId);
               
-              ws.send(JSON.stringify({
-                type: 'session_state',
-                session,
-                messages
-              }));
+              // Remove hostKey from session before sending for security
+              if (session) {
+                const { hostKey, ...publicSession } = session;
+                ws.send(JSON.stringify({
+                  type: 'session_state',
+                  session: publicSession,
+                  messages
+                }));
+              }
             }
             break;
             
@@ -68,23 +72,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
             break;
             
           case 'timer_update':
-            // Verify host key for timer updates
-            if (message.sessionId && message.hostKey) {
-              const session = await storage.getSession(message.sessionId);
-              if (session && session.hostKey === message.hostKey) {
-                // Broadcast timer updates to all clients in the session
-                for (const [id, client] of Array.from(clients.entries())) {
-                  if (client.sessionId === message.sessionId && client.ws.readyState === WebSocket.OPEN) {
-                    client.ws.send(JSON.stringify({
-                      type: 'timer_update',
-                      sessionId: message.sessionId,
-                      remaining: message.remaining,
-                      isRunning: message.isRunning
-                    }));
-                  }
-                }
-              }
-            }
+            // Timer updates are now handled via REST API only to avoid duplication
+            // This case is kept for future use but currently does nothing
             break;
         }
       } catch (error) {
@@ -245,17 +234,89 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/sessions/:id", async (req, res) => {
     try {
-      const { id } = req.params;
-      const updates = req.body;
-      const session = await storage.updateSession(id, updates);
+      if (!req.isAuthenticated()) {
+        return res.status(401).json({ message: "Authentication required" });
+      }
       
+      const { id } = req.params;
+      const { hostKey, ...updates } = req.body;
+      
+      // Verify session ownership and host key
+      const session = await storage.getSession(id);
       if (!session) {
         return res.status(404).json({ message: "Session not found" });
       }
       
-      res.json(session);
+      if (session.userId !== req.user!.id) {
+        return res.status(403).json({ message: "Access denied" });
+      }
+      
+      if (hostKey && session.hostKey !== hostKey) {
+        return res.status(403).json({ message: "Invalid host key" });
+      }
+      
+      const updatedSession = await storage.updateSession(id, updates);
+      
+      if (!updatedSession) {
+        return res.status(404).json({ message: "Session not found" });
+      }
+      
+      res.json(updatedSession);
     } catch (error) {
       res.status(500).json({ message: "Failed to update session" });
+    }
+  });
+
+  // Update session timer state with persistence
+  app.patch("/api/sessions/:id/timer-state", async (req, res) => {
+    try {
+      if (!req.isAuthenticated()) {
+        return res.status(401).json({ message: "Authentication required" });
+      }
+      
+      const { id } = req.params;
+      const { hostKey, remainingTime, timerRunning } = req.body;
+
+      // Verify session ownership and host key
+      const session = await storage.getSession(id);
+      if (!session) {
+        return res.status(404).json({ message: "Session not found" });
+      }
+
+      if (session.userId !== req.user!.id) {
+        return res.status(403).json({ message: "Access denied" });
+      }
+
+      if (session.hostKey !== hostKey) {
+        return res.status(403).json({ message: "Invalid host key" });
+      }
+
+      // Update timer state in database with timestamp
+      const updatedSession = await storage.updateSession(id, {
+        remainingTime: remainingTime !== undefined ? remainingTime : session.remainingTime,
+        timerRunning: timerRunning !== undefined ? timerRunning : session.timerRunning,
+        lastUpdatedAt: new Date(), // Always update timestamp when timer state changes
+      });
+
+      // Broadcast timer updates to all clients in the session
+      for (const [clientId, client] of Array.from(clients.entries())) {
+        if (client.sessionId === id && client.ws.readyState === WebSocket.OPEN) {
+          client.ws.send(JSON.stringify({
+            type: 'timer_update',
+            sessionId: id,
+            remaining: updatedSession.remainingTime,
+            isRunning: updatedSession.timerRunning
+          }));
+        }
+      }
+
+      res.json({
+        remainingTime: updatedSession.remainingTime,
+        timerRunning: updatedSession.timerRunning,
+      });
+    } catch (error) {
+      console.error('Error updating session timer state:', error);
+      res.status(500).json({ message: "Failed to update timer state" });
     }
   });
 

@@ -19,6 +19,7 @@ export const sessions = pgTable("sessions", {
   startTime: timestamp("start_time"),
   remainingTime: integer("remaining_time"), // current timer state in seconds
   timerRunning: boolean("timer_running").default(false),
+  lastUpdatedAt: timestamp("last_updated_at").defaultNow(), // track when timer state was last changed
   userId: varchar("user_id").references(() => users.id).notNull(),
   createdAt: timestamp("created_at").defaultNow(),
 });

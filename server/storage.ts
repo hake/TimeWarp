@@ -17,6 +17,7 @@ export interface IStorage {
   
   createSession(session: InsertSession & { userId: string }): Promise<Session>;
   getSession(id: string): Promise<Session | undefined>;
+  getSessionWithComputedTime(id: string): Promise<Session | undefined>;
   getActiveSession(): Promise<Session | undefined>; // kept for backward compatibility
   listSessions(): Promise<Session[]>;
   getUserSessions(userId: string): Promise<Session[]>;
@@ -76,6 +77,7 @@ export class MemStorage implements IStorage {
       startTime: null,
       remainingTime: null,
       timerRunning: false,
+      lastUpdatedAt: new Date(),
       createdAt: new Date(),
     };
     this.sessions.set(id, session);
@@ -84,6 +86,29 @@ export class MemStorage implements IStorage {
 
   async getSession(id: string): Promise<Session | undefined> {
     return this.sessions.get(id);
+  }
+
+  async getSessionWithComputedTime(id: string): Promise<Session | undefined> {
+    const session = this.sessions.get(id);
+    if (!session) return undefined;
+
+    // If timer is not running or has no remaining time, return as is
+    if (!session.timerRunning || session.remainingTime === null) {
+      return session;
+    }
+
+    // Calculate actual remaining time based on elapsed time
+    const now = new Date();
+    const lastUpdated = session.lastUpdatedAt || now;
+    const elapsedSeconds = Math.floor((now.getTime() - lastUpdated.getTime()) / 1000);
+    const actualRemaining = Math.max(0, session.remainingTime - elapsedSeconds);
+
+    return {
+      ...session,
+      remainingTime: actualRemaining,
+      // If timer has reached 0, mark as not running
+      timerRunning: actualRemaining > 0
+    };
   }
 
   async getActiveSession(): Promise<Session | undefined> {
@@ -191,6 +216,7 @@ export class DatabaseStorage implements IStorage {
         isActive: true,
         remainingTime: null,
         timerRunning: false,
+        lastUpdatedAt: new Date(),
       })
       .returning();
     return session;
@@ -199,6 +225,29 @@ export class DatabaseStorage implements IStorage {
   async getSession(id: string): Promise<Session | undefined> {
     const [session] = await db.select().from(sessions).where(eq(sessions.id, id));
     return session || undefined;
+  }
+
+  async getSessionWithComputedTime(id: string): Promise<Session | undefined> {
+    const [session] = await db.select().from(sessions).where(eq(sessions.id, id));
+    if (!session) return undefined;
+
+    // If timer is not running or has no remaining time, return as is
+    if (!session.timerRunning || session.remainingTime === null) {
+      return session;
+    }
+
+    // Calculate actual remaining time based on elapsed time
+    const now = new Date();
+    const lastUpdated = session.lastUpdatedAt || now;
+    const elapsedSeconds = Math.floor((now.getTime() - lastUpdated.getTime()) / 1000);
+    const actualRemaining = Math.max(0, session.remainingTime - elapsedSeconds);
+
+    return {
+      ...session,
+      remainingTime: actualRemaining,
+      // If timer has reached 0, mark as not running
+      timerRunning: actualRemaining > 0
+    };
   }
 
   async getActiveSession(): Promise<Session | undefined> {

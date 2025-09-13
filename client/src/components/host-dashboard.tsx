@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import { apiRequest } from "@/lib/queryClient";
@@ -18,23 +18,54 @@ interface HostDashboardProps {
   onSendMessage: (message: any) => void;
 }
 
+interface TimerState {
+  remainingTime: number;
+  timerRunning: boolean;
+}
+
 export default function HostDashboard({ session, onSendMessage }: HostDashboardProps) {
   const [customMessage, setCustomMessage] = useState("");
   const [messagePriority, setMessagePriority] = useState<'normal' | 'important' | 'urgent'>('normal');
   const { toast } = useToast();
 
+  // Get initial timer state from session (persisted state)
+  const initialRemaining = session.remainingTime !== null ? session.remainingTime : session.duration;
+  const initialRunning = session.timerRunning || false;
+
+  // Timer mutation for persisting state to database
+  const updateTimerStateMutation = useMutation({
+    mutationFn: async (timerState: TimerState) => {
+      return await fetch(`/api/sessions/${session.id}/timer-state`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          hostKey: session.hostKey,
+          remainingTime: timerState.remainingTime,
+          timerRunning: timerState.timerRunning,
+        }),
+      });
+    },
+    onSuccess: () => {
+      // Invalidate session cache to keep it in sync
+      queryClient.invalidateQueries({ queryKey: ['/api/sessions', session.id] });
+    },
+  });
+
   // Timer management for host (controls presenter timer)
   const {
     timeRemaining,
     isRunning,
-    startTimer,
-    pauseTimer,
-    resetTimer,
-    setDuration
+    startTimer: originalStartTimer,
+    pauseTimer: originalPauseTimer,
+    resetTimer: originalResetTimer,
+    setDuration: originalSetDuration,
+    updateFromExternal
   } = useTimer({
     initialDuration: session.duration,
     onTimerUpdate: (remaining: number, running: boolean) => {
-      // Send timer updates to presenter via WebSocket
+      // Only send WebSocket updates for real-time display
+      // Database updates are handled separately on state transitions
       onSendMessage({
         type: 'timer_update',
         sessionId: session.id,
@@ -43,6 +74,43 @@ export default function HostDashboard({ session, onSendMessage }: HostDashboardP
       });
     }
   });
+
+  // Helper function to persist timer state to database on state transitions only
+  const persistTimerState = (remaining: number, running: boolean) => {
+    updateTimerStateMutation.mutate({
+      remainingTime: remaining,
+      timerRunning: running,
+    });
+  };
+
+  // Wrapped timer controls that also persist state on transitions
+  const startTimer = () => {
+    originalStartTimer();
+    persistTimerState(timeRemaining, true);
+  };
+
+  const pauseTimer = () => {
+    originalPauseTimer();
+    persistTimerState(timeRemaining, false);
+  };
+
+  const resetTimer = () => {
+    originalResetTimer();
+    persistTimerState(session.duration, false);
+  };
+
+  const setDuration = (minutes: number) => {
+    originalSetDuration(minutes);
+    persistTimerState(minutes * 60, false);
+  };
+
+  // Initialize timer with persisted state on component mount
+  useEffect(() => {
+    if (initialRemaining !== session.duration || initialRunning) {
+      // Use updateFromExternal to set initial state without triggering onTimerUpdate
+      updateFromExternal(initialRemaining, initialRunning);
+    }
+  }, [initialRemaining, initialRunning, updateFromExternal]); // Run when state changes
 
   // Fetch session messages
   const { data: messages = [] } = useQuery<Message[]>({
