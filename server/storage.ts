@@ -1,34 +1,50 @@
 import { type User, type InsertUser, type Session, type InsertSession, type Message, type InsertMessage, users, sessions, messages } from "@shared/schema";
 import { randomUUID } from "crypto";
-import { db } from "./db";
+import { db, pool } from "./db";
 import { eq, desc } from "drizzle-orm";
+import session from "express-session";
+import connectPg from "connect-pg-simple";
+import createMemoryStore from "memorystore";
+
+declare module "express-session" {
+  interface SessionStore extends session.Store {}
+}
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
   
-  createSession(session: InsertSession): Promise<Session>;
+  createSession(session: InsertSession & { userId: string }): Promise<Session>;
   getSession(id: string): Promise<Session | undefined>;
   getActiveSession(): Promise<Session | undefined>; // kept for backward compatibility
   listSessions(): Promise<Session[]>;
+  getUserSessions(userId: string): Promise<Session[]>;
   deleteSession(id: string): Promise<boolean>;
   updateSession(id: string, updates: Partial<Session>): Promise<Session | undefined>;
   
   createMessage(message: InsertMessage): Promise<Message>;
   getSessionMessages(sessionId: string): Promise<Message[]>;
   updateMessage(id: string, updates: Partial<Message>): Promise<Message | undefined>;
+  
+  sessionStore: session.Store;
 }
+
+const MemoryStore = createMemoryStore(session);
 
 export class MemStorage implements IStorage {
   private users: Map<string, User>;
   private sessions: Map<string, Session>;
   private messages: Map<string, Message>;
+  sessionStore: session.Store;
 
   constructor() {
     this.users = new Map();
     this.sessions = new Map();
     this.messages = new Map();
+    this.sessionStore = new MemoryStore({
+      checkPeriod: 86400000,
+    });
   }
 
   async getUser(id: string): Promise<User | undefined> {
@@ -48,7 +64,7 @@ export class MemStorage implements IStorage {
     return user;
   }
 
-  async createSession(insertSession: InsertSession): Promise<Session> {
+  async createSession(insertSession: InsertSession & { userId: string }): Promise<Session> {
     const id = randomUUID();
     const hostKey = randomUUID(); // Generate secure host key
     
@@ -58,6 +74,8 @@ export class MemStorage implements IStorage {
       hostKey,
       isActive: true,
       startTime: null,
+      remainingTime: null,
+      timerRunning: false,
       createdAt: new Date(),
     };
     this.sessions.set(id, session);
@@ -114,6 +132,12 @@ export class MemStorage implements IStorage {
       .sort((a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0));
   }
 
+  async getUserSessions(userId: string): Promise<Session[]> {
+    return Array.from(this.sessions.values())
+      .filter(session => session.userId === userId)
+      .sort((a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0));
+  }
+
   async deleteSession(id: string): Promise<boolean> {
     const deleted = this.sessions.delete(id);
     // Also delete associated messages
@@ -127,7 +151,17 @@ export class MemStorage implements IStorage {
 }
 
 // Database Storage Implementation
+const PostgresSessionStore = connectPg(session);
+
 export class DatabaseStorage implements IStorage {
+  sessionStore: session.Store;
+
+  constructor() {
+    this.sessionStore = new PostgresSessionStore({ 
+      pool, 
+      createTableIfMissing: true 
+    });
+  }
   async getUser(id: string): Promise<User | undefined> {
     const [user] = await db.select().from(users).where(eq(users.id, id));
     return user || undefined;
@@ -146,7 +180,7 @@ export class DatabaseStorage implements IStorage {
     return user;
   }
 
-  async createSession(insertSession: InsertSession): Promise<Session> {
+  async createSession(insertSession: InsertSession & { userId: string }): Promise<Session> {
     const hostKey = randomUUID(); // Generate secure host key
     
     const [session] = await db
@@ -155,6 +189,8 @@ export class DatabaseStorage implements IStorage {
         ...insertSession,
         hostKey,
         isActive: true,
+        remainingTime: null,
+        timerRunning: false,
       })
       .returning();
     return session;
@@ -172,6 +208,10 @@ export class DatabaseStorage implements IStorage {
 
   async listSessions(): Promise<Session[]> {
     return await db.select().from(sessions).orderBy(desc(sessions.createdAt));
+  }
+
+  async getUserSessions(userId: string): Promise<Session[]> {
+    return await db.select().from(sessions).where(eq(sessions.userId, userId)).orderBy(desc(sessions.createdAt));
   }
 
   async deleteSession(id: string): Promise<boolean> {

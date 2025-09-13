@@ -4,9 +4,13 @@ import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
 import { insertSessionSchema, insertMessageSchema } from "@shared/schema";
 import { z } from "zod";
+import { setupAuth } from "./auth";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   const httpServer = createServer(app);
+  
+  // Setup authentication first
+  setupAuth(app);
 
   // WebSocket server for real-time messaging
   const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
@@ -95,10 +99,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // REST API routes
   
-  // Get all sessions (without hostKey for security)
+  // Get user's sessions (without hostKey for security)
   app.get("/api/sessions", async (req, res) => {
     try {
-      const sessions = await storage.listSessions();
+      if (!req.isAuthenticated()) {
+        return res.status(401).json({ message: "Authentication required" });
+      }
+      
+      const sessions = await storage.getUserSessions(req.user!.id);
       // Remove hostKey from public responses
       const publicSessions = sessions.map(({ hostKey, ...session }) => session);
       res.json(publicSessions);
@@ -110,8 +118,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Create new session with URLs
   app.post("/api/sessions", async (req, res) => {
     try {
+      if (!req.isAuthenticated()) {
+        return res.status(401).json({ message: "Authentication required" });
+      }
+      
       const sessionData = insertSessionSchema.parse(req.body);
-      const session = await storage.createSession(sessionData);
+      const session = await storage.createSession({
+        ...sessionData,
+        userId: req.user!.id
+      });
       
       // Generate URLs for the session
       const baseUrl = `${req.protocol}://${req.get('host')}`;
@@ -150,13 +165,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Delete session
   app.delete("/api/sessions/:id", async (req, res) => {
     try {
+      if (!req.isAuthenticated()) {
+        return res.status(401).json({ message: "Authentication required" });
+      }
+      
       const { id } = req.params;
       const { hostKey } = req.query;
       
-      // Verify host key
+      // Verify session ownership and host key
       const session = await storage.getSession(id);
       if (!session) {
         return res.status(404).json({ message: "Session not found" });
+      }
+      
+      if (session.userId !== req.user!.id) {
+        return res.status(403).json({ message: "Access denied" });
       }
       
       if (session.hostKey !== hostKey) {
